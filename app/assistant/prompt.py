@@ -1,4 +1,4 @@
-"""Montagem das mensagens enviadas ao modelo."""
+"""Montagem das mensagens enviadas ao modelo, preservando prefixo estático para prompt caching."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -64,8 +64,8 @@ O contexto é a única fonte de verdade. Documentos podem ser atualizados ou rev
 
 
 def system_prompt() -> str:
-    now = datetime.now(BRT).isoformat()
-    return f"Data e hora atual: {now}\n\n{MANUAL}"
+    """Prefixo 100% estático para maximizar o reaproveitamento no prompt caching do provider."""
+    return MANUAL
 
 
 def employee_block(employee: dict) -> str:
@@ -85,10 +85,12 @@ def build_messages(tenant_id: str, question: str, chunks: list[dict], employee: 
         blocks.append(employee_block(employee))
     for c in chunks:
         blocks.append(f"[source: {c['doc_id']}]\n{c['content']}\n")
+    now = datetime.now(BRT).isoformat()
     user = (
         "TASK: answer\n"
         f"QUESTION: {question}\n"
         f"EMPRESA: {config.TENANT_NAMES.get(tenant_id, tenant_id)}\n"
+        f"DATA_HORA_ATUAL: {now}\n"
         "CONTEXT:\n" + "".join(blocks)
     )
     return [{"role": "system", "content": system_prompt()}, {"role": "user", "content": user}]

@@ -4,7 +4,7 @@ import hashlib
 import logging
 from pathlib import Path
 
-from . import config, db, llm
+from . import cache, config, db, guardrails, llm
 
 log = logging.getLogger("assistant.knowledge")
 
@@ -52,38 +52,60 @@ def chunk(title: str, content: str) -> list[str]:
 
 
 def upsert_document(tenant_id: str, doc_id: str, title: str, content: str) -> None:
+    sanitized = guardrails.sanitize_document(content)
     with db.connect() as conn:
         conn.execute(
             "INSERT INTO documents (tenant_id, doc_id, title, content, content_hash) VALUES (%s, %s, %s, %s, %s) "
             "ON CONFLICT (tenant_id, doc_id) DO UPDATE SET title = EXCLUDED.title, content = EXCLUDED.content, "
             "content_hash = EXCLUDED.content_hash, updated_at = NOW()",
-            (tenant_id, doc_id, title, content, content_hash(title, content)),
+            (tenant_id, doc_id, title, sanitized, content_hash(title, sanitized)),
         )
 
 
 def delete_document(tenant_id: str, doc_id: str) -> bool:
     with db.connect() as conn:
-        deleted = conn.execute("DELETE FROM documents WHERE tenant_id = %s AND doc_id = %s",
-                               (tenant_id, doc_id)).rowcount
+        deleted = conn.execute(
+            "DELETE FROM documents WHERE tenant_id = %s AND doc_id = %s",
+            (tenant_id, doc_id),
+        ).rowcount
     return deleted > 0
 
 
 def list_documents(tenant_id: str) -> list[dict]:
     with db.connect() as conn:
-        rows = conn.execute("SELECT doc_id, title, updated_at FROM documents WHERE tenant_id = %s ORDER BY doc_id",
-                            (tenant_id,)).fetchall()
+        rows = conn.execute(
+            "SELECT doc_id, title, updated_at FROM documents WHERE tenant_id = %s ORDER BY doc_id",
+            (tenant_id,),
+        ).fetchall()
     return [{"doc_id": r[0], "title": r[1], "updated_at": r[2].isoformat()} for r in rows]
 
 
 def reindex(tenant_id: str) -> dict:
-    """Indexa os documentos novos ou alterados da empresa. Documentos sem mudança são pulados."""
+    """Sincroniza o índice da empresa: indexa novos/alterados, remove órfãos e invalida caches derivados."""
     with db.connect() as conn:
-        documents = conn.execute("SELECT doc_id, title, content, content_hash FROM documents WHERE tenant_id = %s",
-                                 (tenant_id,)).fetchall()
-        indexed = {r[0]: r[1] for r in conn.execute(
-            "SELECT DISTINCT doc_id, doc_hash FROM chunks WHERE tenant_id = %s", (tenant_id,)).fetchall()}
+        documents = conn.execute(
+            "SELECT doc_id, title, content, content_hash FROM documents WHERE tenant_id = %s",
+            (tenant_id,),
+        ).fetchall()
+        indexed = {
+            r[0]: r[1]
+            for r in conn.execute(
+                "SELECT DISTINCT doc_id, doc_hash FROM chunks WHERE tenant_id = %s",
+                (tenant_id,),
+            ).fetchall()
+        }
 
-    summary = {"indexed": [], "unchanged": []}
+    current_ids = {doc_id for doc_id, *_ in documents}
+    orphan_ids = sorted(set(indexed) - current_ids)
+
+    summary: dict[str, list[str]] = {"indexed": [], "unchanged": [], "removed": []}
+
+    if orphan_ids:
+        with db.connect() as conn:
+            for doc_id in orphan_ids:
+                conn.execute("DELETE FROM chunks WHERE tenant_id = %s AND doc_id = %s", (tenant_id, doc_id))
+        summary["removed"].extend(orphan_ids)
+
     for doc_id, title, content, doc_hash in documents:
         if indexed.get(doc_id) == doc_hash:
             summary["unchanged"].append(doc_id)
@@ -99,7 +121,17 @@ def reindex(tenant_id: str) -> dict:
                     (tenant_id, doc_id, doc_hash, ordinal, title, text, db.vector_literal(vector)),
                 )
         summary["indexed"].append(doc_id)
-    log.info("reindex tenant=%s indexed=%s unchanged=%s", tenant_id, summary["indexed"], summary["unchanged"])
+
+    if summary["indexed"] or summary["removed"]:
+        cache.invalidate_tenant(tenant_id)
+
+    log.info(
+        "reindex tenant=%s indexed=%s unchanged=%s removed=%s",
+        tenant_id,
+        summary["indexed"],
+        summary["unchanged"],
+        summary["removed"],
+    )
     return summary
 
 
