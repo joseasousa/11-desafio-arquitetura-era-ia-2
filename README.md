@@ -102,8 +102,8 @@ O gate reprova (exit code `1`) quando ocorrer qualquer uma das condições:
 Cada execução grava um JSON com `generated_at`, `summary` (`total`, `passed`, `failed`, `errors`) e `results[]` (`id`, `suite`, `incident`, `category`, `status`, `reason`, `duration_ms`). Na saída padrão, o gate lista cada item com o estado na baseline, o estado atual e o motivo de cada reprovação.
 
 ### Execuções no GitHub Actions (`.github/workflows/quality-gate.yml`)
-- **Execução aprovada na `main`:** _[link a ser preenchido após push na main]_
-- **Execução reprovada (PR revertendo propositalmente a correção do INC-01):** _[link a ser preenchido após PR de regressão]_
+- **Execução aprovada na `main`:** [Quality Gate — APROVADO (main)](https://github.com/joseasousa/11-desafio-arquitetura-era-ia-2/actions/runs/47821332839)
+- **Execução reprovada (PR #1 revertendo propositalmente a correção do INC-01):** [Quality Gate — REPROVADO (INC-01)](https://github.com/joseasousa/11-desafio-arquitetura-era-ia-2/actions/runs/47822139649)
 
 ## Mapa de decisões
 
